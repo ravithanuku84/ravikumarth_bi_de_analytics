@@ -1,0 +1,419 @@
+Access to Github: 
+
+●	Create a Github account with saksoff5th email.
+●	Request to the Data Engineering team for saksoff5th/SO5_Data_Platform_DBT  repository access.
+
+Software Installation: 
+
+●	Install Python and IDE(your preferred) Eg: Visual Studio/PyCharm.
+●	After installation you can run some commands and make sure it is installed successfully.
+
+dbt packages install once after the python installation, run the below commands
+
+            pip install dbt-core
+            pip install dbt-snowflake
+
+            Check the dbt version :  Type dbt --version
+
+              Set environment variables in your PC: 
+
+●	    C:\Users\RaviThanuku\AppData\Local\Programs\Python\Python311
+●	    C:\Users\RaviThanuku\AppData\Local\Programs\Python\Python311\Scripts
+
+               Cloning the master repository:
+
+●	Install Git Bash -- https://gitforwindows.org/
+
+Open Git Bash terminal and create a folder
+ 
+ 
+
+Git clone https://github.com/saksoff5th/SO5_Data_Platform_DBT.git
+ 
+
+There will be a window popup to access the octa ..make sure you have access to the github through octa.
+
+ 
+Click on sign in with your browser
+ 
+
+ 
+
+We should not do anything on the master repository and always create a local branch.
+ 
+
+Git checkout -b ravi_dev
+
+ All the above steps can also be done through Visual Studio Terminal
+
+Open the Git Bash terminal you will see in the below screen, create a folder and clone the repository and create a new branch.
+
+ 
+
+DBT Configuration and Model Creation:
+
+Create .dbt folder in the user windows explorer 
+Eg: C:\Users\RaviThanuku\.dbt
+        Copy the profiles_template from repository and rename it as profiles
+ 
+
+In the profiles.yml file change the user settings provide user/password, schema name, account and role etc.
+target: so5_dev
+  outputs:
+    so5_dev_ravi:
+      type: snowflake
+      account: sya76881.us-east-1
+      threads: 1
+      user: xxxxxxx
+      password: xxxxx
+      role: SO5_AN_RP_ALL
+      warehouse: SO5_MEDIUM
+      database: SO5_DEV
+      schema: REPORTING
+    so5_dev:
+      type: snowflake
+      account: sya76881.us-east-1
+      threads: 10
+      user: xxxxxxx
+      password: xxxxxx
+      role: SO5_AN_RP_ALL
+      warehouse: SO5_MEDIUM
+      database: SO5_DEV
+      schema: REPORTING
+    so5_qa:
+      type: snowflake
+      account: sya76881.us-east-1
+      threads: 10
+      user: xxxxxxxxxxxx
+      password: xxxxxxxxxxxx
+      role: SO5_QA_ALL
+      warehouse: SO5_SMALL
+      database: SO5_QA
+      schema: PUBLIC
+    so5_prod:
+      type: snowflake
+      account: xxxxxxxx.us-east-1
+      threads: 10
+      user: xxxxxxxxxxxx
+      password: xxxxxxxxxxxx
+      role: SO5_PROD_ALL
+      warehouse: SO5_SMALL
+      database: SO5_PROD
+      schema: PUBLIC
+config:
+  send_anonymous_usage_stats: False
+  # partial_parse: True
+prompts:
+  user:
+    hint: Your Okta email address (e.g. firstname.lastname@saks.com)
+  schema:
+    hint: Your name in snake case (e.g. firstname_lastname)
+
+
+Creating Model file:
+
+Create a local branch as you preferred name:
+dev_bi_reporting
+ 
+ 
+Within the models>dws folder create a folder sof_bi_views in the local branch repository.
+Eg: customer_bi_daily.sql file with sql script
+
+File should have below parameters in order to execute the required schema in snowflake.
+
+{{
+  config(
+    schema ='REPORTING',
+    materialized='table',
+    copy_grants=true
+  )
+}}
+
+In the model script the table name should always write as below 
+Eg:
+ODS_AMPERITY.ODS_UNIFIED_ITEMIZED_TRANSACTIONS table
+will be referred as in the model syntax like {{ ref('ods_unified_itemized_transactions') }}
+
+Run below command
+--  In the terminal type dbt run -s filename(model script filename without .sql)
+-- dbt run -s customer_bi_daily 
+
+Your model(materialized view) will be created in snowflake Dev_SO5 >Reporting schema.
+ 
+
+
+
+
+
+
+Note:
+●	 Comment and uncomment the dbt_project file as follows screen.
+●	18, 19 line comment it ##
+●	21,23 and 24 uncomment remove # as the first character. This allows us to create logs hence we can troubleshoot 
+
+
+ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+Airflow Dags Creation:
+
+●	Create a model file, dag file in the development branch and merge with github master.
+
+●	Switch from master and create new branch 
+ 
+
+●	Dag files are located in so5_airflows
+ 
+●	Choose SO5_PROD_DBT
+Copy any of the dag file and modify the model parameters in it as follows.
+
+       
+
+●	Dag file should be like dbt_customer_bi_daily.py ..model name as dbt_suffix
+
+DAG file Configuration Settings:
+
+from airflow import DAG
+from airflow.operators.bash_operator import BashOperator
+from airflow.operators.python import PythonOperator
+from datetime import datetime
+from airflow.utils.dates import days_ago
+from airflow.providers.slack.operators.slack_webhook import SlackWebhookOperator
+from airflow.sensors.external_task import ExternalTaskSensor
+from airflow.hooks.base_hook import BaseHook
+from airflow.utils.task_group import TaskGroup
+from airflow.models.baseoperator import chain
+import pendulum
+import os
+
+slack_webhook_token = BaseHook.get_connection('slack_connection_id').password
+# get project_dir and profiles_dir from airflow variables
+os.environ["PATH"] = os.getenv("PATH") + ":/usr/local/airflow/.local/bin"
+DBT_PROJECT_DIR = "{{ var.json.dbt_directory.project_dir }}"
+os.environ["DBT_PROFILES_DIR"] = "{{ var.json.dbt_directory.profiles_dir }}"
+
+
+def post_to_slack(text, webhook):
+    try:
+        import urllib3
+        import json
+        http = urllib3.PoolManager()
+        data = {'text': text}
+        r = http.request('POST', webhook, body=json.dumps(data), headers={'Content-Type': 'application/json'})
+        if r.status != 200:
+            raise Exception('{}'.format(r.data.decode('utf-8')))
+        return {
+            'statusCode': r.status,
+            'body': r.data.decode('utf-8')
+        }
+    except Exception as e:
+        raise e
+
+
+def convert_timezone(datetime_str):
+    try:
+        import pytz
+        return datetime_str.astimezone(pytz.timezone('America/New_York')).strftime('%Y-%m-%dT%H:%M:%S.%f%z')
+    except Exception as e:
+        raise e
+
+
+# slack failure alert
+def slack_fail_alert(context):
+    slack_msg = f"""
+        :x: <!here> PROD Airflow Task Failed. Check detailed logs below
+        *Task*: {context.get('task_instance').task_id}
+        *Dag*: {context.get('task_instance').dag_id}
+        *execution_date*: {convert_timezone(context.get('execution_date'))}
+        *error_message*: {context.get('exception')}
+        <{context.get('task_instance').log_url}|*Logs*>
+    """
+
+    slack_alert = SlackWebhookOperator(
+        task_id='slack_fail',
+        webhook_token=slack_webhook_token,
+        message=slack_msg,
+        channel='#sdp-146-aws-slack-integration',
+        username='airflow',
+        http_conn_id='slack_connection_id'
+    )
+
+    return slack_alert.execute(context=context)
+
+
+# slack success alert
+def slack_success_alert(context):
+    slack_msg = f"""
+        :white_check_mark: Prod Airflow Customer Bi Daily Data Pipeline Task Success.
+        *Task*: {context.get('task_instance').task_id}
+        *Dag*: {context.get('task_instance').dag_id}
+        *execution_date*: {convert_timezone(context.get('execution_date'))}
+    """
+
+    slack_alert = SlackWebhookOperator(
+        task_id='slack_success',
+        webhook_token=slack_webhook_token,
+        message=slack_msg,
+        channel='#sdp-146-aws-slack-integration',
+        username='airflow',
+        http_conn_id='slack_connection_id'
+    )
+
+    return slack_alert.execute(context=context)
+
+
+default_args = {
+    'owner': 'airflow_customer_bi_pipeline',
+    # 'on_success_callback': slack_success_alert,
+    'on_failure_callback': slack_fail_alert
+}
+
+# instantiate local timezone
+local_tz = pendulum.timezone('America/New_York')
+
+DAG_ID = 'dbt_customer_bi_daily'
+with DAG(dag_id=DAG_ID,
+         default_args=default_args,
+         schedule_interval='30 11 * * *',
+         catchup=False,
+         start_date=datetime(2022, 9, 8, tzinfo=local_tz)) as dag:
+
+    dbt_run_dws_customer = BashOperator(
+        task_id='dbt_run_dws_customer_bi',
+        bash_command="cd {{ var.json.dbt_directory.project_dir }} && dbt run -s customer_bi_daily ",
+        env={
+            'dbt_user': '{{ var.value.dbt_user }}',
+            'dbt_password': '{{ var.value.dbt_password }}',
+            'profiles_role': '{{ var.value.profiles_role }}',
+            'profiles_warehouse': '{{ var.value.profiles_warehouse }}',
+            'profiles_database': '{{ var.value.profiles_database }}',
+            **os.environ
+        },
+        dag=dag
+    )
+
+    host = 'https://hooks.slack.com/services/'
+
+    start = PythonOperator(
+        task_id='Airflow_SO5_Customer_BI_Daily_DBT_Pipeline_Started',
+        python_callable=post_to_slack,
+        op_kwargs={'text': ':white_check_mark: Starting SO5 Customer BI Daily DBT Data Pipeline @ EDT {}'.format(
+            convert_timezone(datetime.now())), 'webhook': '{}{}'.format(host, slack_webhook_token)}
+    )
+
+    finish = PythonOperator(
+        task_id='Airflow_SO5_Customer_BI_Daily_DBT_Pipeline_Completed',
+        python_callable=post_to_slack,
+        op_kwargs={'text': ':white_check_mark: Completed SO5 Customer BI Daily DBT Data Pipeline @ EDT {}'.format(
+            convert_timezone(datetime.now())), 'webhook': '{}{}'.format(host, slack_webhook_token)}
+    )
+
+    chain(start, dbt_run_dws_customer, finish)
+
+
+●	Check the above code to find the places where it has changed for the customer model.
+●	# slack success alert
+●	def slack_success_alert(context):
+●	    slack_msg = f"""
+●	        :white_check_mark: Prod Airflow Customer Bi Daily Data Pipeline Task Success.
+●	        *Task*: {context.get('task_instance').task_id}
+●	        *Dag*: {context.get('task_instance').dag_id}
+●	        *execution_date*: {convert_timezone(context.get('execution_date'))}
+●	    """
+
+●	The DE team will be able to monitor the failure or success when it is specified in these places.
+
+DAG_ID should be same as dag file name without .py : 
+default_args = {
+    'owner': 'airflow_customer_bi_pipeline',
+    # 'on_success_callback': slack_success_alert,
+    'on_failure_callback': slack_fail_alert
+}
+
+# instantiate local timezone
+local_tz = pendulum.timezone('America/New_York')
+
+DAG_ID = 'dbt_customer_bi_daily'
+with DAG(dag_id=DAG_ID,
+         default_args=default_args,
+         schedule_interval='30 11 * * *',
+         catchup=False,
+         start_date=datetime(2022, 9, 8, tzinfo=local_tz)) as dag:
+
+●	To schedule the DAG in airflow use this url to check timing, usually the server in UTC https://crontab.guru/ check this knows more about the time setting ..
+●	Convert from UTC to EST as per refresh timing that model needs.
+
+Change task_id it will be running on dws source within snowflake
+task_id='dbt_run_dws_customer_bi',
+
+Once the changes are done in dag file, Commit it 
+ 
+
+●	Commit should have only the model and dag file from your branch to master.
+●	Commit and push
+
+Use git bash commands for the same:
+Terminal Git Bash
+
+$ cd SO5_Data_platform_DBT
+$ git add .
+(This will add all the files that you have in th branch)
+$ git commit -m "customer bi daily"
+$ git push -u origin dev_bi_reporting
+
+If you have specific models to push github use location of the file 
+Eg: git add models/dws/sof_bi_views/customer_bi_daily
+           
+ 
+
+              Once the code is pushed you can see in github branch Compare & pull request and assign for review to DE member.
+ 
+
+Manoj, Lavan or Karun will be reviewed and published. Hence airflow automation completes and runs the job as per the schedule. 
+
+ 
+
+Add the comments so the team will know the details of the airflow dag and model that you're creating.
+
+Important Notes: 
+
+●	Always sync with github master to local master.
+●	Create a new branch and have all your changes in it, then push to github and request PR(Pull Request).
+
+●	Go to the local master branch and $ git pull or click on Pull (Rebase) from master.
+
+ 
+
+Airflow Session for more details:
+https://drive.google.com/file/d/1f9w7R2AE1HswsadXHkm-ngdIx_sdV7y5/view?usp=sharing
+
+DBT Sessions: 
+
+DBT Setup Part 1.mp4 
+https://drive.google.com/file/d/1AJVuDp1pXZNdnV-1p8zS4UkNfazduLg8/view
+
+DBT Setup Part 2.mp4
+
+https://drive.google.com/file/d/1fER9dWgvMz1o6tngp-wb-Y83axE6pJVQ/view
+
+Update with master Commands:
+git checkout master
+git pull
+git checkout your branch 
+git merge master (you will in your branch and then merge).
+Git merge --abort
+
+
+
+DDBT Setup Part 1.mp4BT Setup Part 1.mp4
