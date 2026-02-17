@@ -1,0 +1,10 @@
+orders = [(101,10000),(102,20000),(103,30000),(104,40000),(105,50000)]
+orders_dict = dict(orders)
+print(orders_dict)
+print(orders_dict[102])
+order_keys = list(orders_dict.keys())
+print(order_keys)
+order_values = list(orders_dict.values())
+print(order_values)
+orders_items = orders_dict.items()
+print(orders_items)
